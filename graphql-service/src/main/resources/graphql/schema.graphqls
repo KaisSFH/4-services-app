@@ -1,0 +1,68 @@
+type Query {
+  "Dossier complet en une seule requête : profil, constantes, alertes, traitement"
+  patient(id: ID!): Patient
+  "Filtrage dynamique par service hospitalier, pathologie ou niveau de risque"
+  patients(service: String, pathologie: String, risque: String): [Patient!]!
+  alertes(limit: Int = 20): [Alerte!]!
+  ficheIntervention(alerteId: ID!): FicheIntervention
+  fiches: [FicheIntervention!]!
+}
+
+type Mutation {
+  "Appelée par l'orchestrateur pour publier la fiche d'intervention d'urgence"
+  publierFiche(
+    alerteId: ID!
+    patientId: ID!
+    type: String!
+    severite: String!
+    valeur: String
+    horodatage: String
+    droitsOk: Boolean!
+    tauxRemboursement: Int
+    rdvId: String
+    ambulance: Boolean
+    statut: String!
+  ): FicheIntervention!
+}
+
+type Patient {
+  id: ID!
+  nom: String!
+  prenom: String!
+  age: Int!
+  service: String!
+  pathologie: String!
+  risque: String!
+  telephone: String
+  traitement: [String!]!
+  constantes(last: Int = 5): [Constante!]!
+  alertes: [Alerte!]!
+}
+
+type Constante {
+  horodatage: String!
+  frequenceCardiaque: Int!
+  spo2: Int!
+  temperature: Float
+}
+
+type Alerte {
+  id: ID!
+  patientId: ID!
+  type: String!
+  severite: String!
+  valeur: String
+  horodatage: String!
+}
+
+type FicheIntervention {
+  alerteId: ID!
+  patient: Patient
+  alerte: Alerte
+  droitsOk: Boolean!
+  tauxRemboursement: Int
+  rdvId: String
+  ambulance: Boolean!
+  statut: String!
+  creeLe: String!
+}

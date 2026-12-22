@@ -1,0 +1,48 @@
+server:
+  port: 8080
+
+management:
+  server:
+    port: 9080
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      default-filters:
+        - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
+      routes:
+        - id: soap
+          uri: ${SOAP_SERVICE_URL:http://localhost:8081}
+          predicates:
+            - Path=/soap/**
+          filters:
+            - RewritePath=/soap(?<segment>/?.*), /ws$\{segment}
+        - id: rest
+          uri: ${REST_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/rest/**
+          filters:
+            - StripPrefix=1
+        - id: graphql
+          uri: ${GRAPHQL_SERVICE_URL:http://localhost:8083}
+          predicates:
+            - Path=/graphql
+        - id: orchestrator
+          uri: ${ORCHESTRATOR_URL:http://localhost:8085}
+          predicates:
+            - Path=/api/**
+        - id: simulator
+          uri: ${SIMULATOR_URL:http://localhost:8086}
+          predicates:
+            - Path=/simulator/**
+          filters:
+            - StripPrefix=1
+
+jwt:
+  secret: ${JWT_SECRET:medilink-demo-secret-key-change-me-0123456789}

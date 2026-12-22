@@ -1,0 +1,133 @@
+# Lancement : docker compose up --build
+# Client web : http://localhost:3000   |   Gateway : http://localhost:8088
+services:
+  soap-service:
+    build: { context: ., dockerfile: soap-service/Dockerfile }
+    ports: ["8081:8081"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8081"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+  rest-service:
+    build: { context: ., dockerfile: rest-service/Dockerfile }
+    ports: ["8082:8082"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8082"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+  graphql-service:
+    build: { context: ., dockerfile: graphql-service/Dockerfile }
+    ports: ["8083:8083"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8083"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+  telemetry-service:
+    build: { context: ., dockerfile: telemetry-service/Dockerfile }
+    ports: ["8084:8084", "9090:9090"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/9090"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+  orchestrator:
+    build: { context: ., dockerfile: orchestrator/Dockerfile }
+    environment:
+      TELEMETRY_HOST: telemetry-service
+      TELEMETRY_PORT: "9090"
+      SOAP_URL: http://soap-service:8081/ws
+      REST_URL: http://rest-service:8082
+      GRAPHQL_URL: http://graphql-service:8083/graphql
+    depends_on:
+      soap-service: { condition: service_healthy }
+      rest-service: { condition: service_healthy }
+      graphql-service: { condition: service_healthy }
+      telemetry-service: { condition: service_healthy }
+    ports: ["8085:8085"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8085"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+  simulator:
+    build: { context: ., dockerfile: simulator/Dockerfile }
+    environment:
+      TELEMETRY_HOST: telemetry-service
+      TELEMETRY_PORT: "9090"
+    depends_on:
+      telemetry-service: { condition: service_healthy }
+    ports: ["8086:8086"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8086"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+  gateway:
+    build: { context: ., dockerfile: gateway/Dockerfile }
+    environment:
+      SOAP_SERVICE_URL: http://soap-service:8081
+      REST_SERVICE_URL: http://rest-service:8082
+      GRAPHQL_SERVICE_URL: http://graphql-service:8083
+      ORCHESTRATOR_URL: http://orchestrator:8085
+      SIMULATOR_URL: http://simulator:8086
+    depends_on:
+      orchestrator: { condition: service_healthy }
+      simulator: { condition: service_healthy }
+      rest-service: { condition: service_healthy }
+    ports: ["8088:8080"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+  web-client:
+    build: { context: ./web-client }
+    depends_on:
+      gateway: { condition: service_healthy }
+    ports: ["3000:80"]
+
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["9091:9090"]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3001:3000"]
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:

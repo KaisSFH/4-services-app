@@ -1,0 +1,229 @@
+{
+  "info": {
+    "_postman_id": "d908cd0d-109e-4e31-b906-8297ef8f7242",
+    "name": "MediLink - Tests REST manuels",
+    "description": "Envoyer les requêtes une par une avec Send. Après chaque envoi, vérifier le code HTTP et le JSON décrits dans la requête. Aucun script de test automatique n'est utilisé.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8088"
+    },
+    {
+      "key": "patientId",
+      "value": "P001"
+    },
+    {
+      "key": "slotId",
+      "value": "C001"
+    },
+    {
+      "key": "patientToken",
+      "value": ""
+    },
+    {
+      "key": "doctorToken",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1 - Connexion patient",
+      "description": "Envoyer avec Send. Attendu : HTTP 200. Copier la valeur token de la réponse, puis ouvrir Edit > Variables sur la collection et la coller dans patientToken.",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"patient\",\n  \"password\": \"patient\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/auth/login"
+      }
+    },
+    {
+      "name": "2 - Lister les créneaux disponibles",
+      "description": "Nécessite patientToken renseigné dans les variables de la collection. Attendu : HTTP 200 et une liste JSON de créneaux avec disponible = true. Repérer un id dans la réponse et le saisir dans slotId. Si C001 est déjà pris, remplacer sa valeur par un créneau disponible.",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{patientToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "url": "{{baseUrl}}/rest/creneaux?disponible=true"
+      }
+    },
+    {
+      "name": "3 - Réserver le créneau",
+      "description": "Nécessite patientToken et slotId renseignés. Attendu : HTTP 201. Dans le JSON vérifier patientId, creneauId, statut = CONFIRME, type = STANDARD et ambulanceDispatchee = false.",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{patientToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patientId\": \"{{patientId}}\",\n  \"creneauId\": \"{{slotId}}\",\n  \"motif\": \"Consultation\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/rest/rendez-vous"
+      }
+    },
+    {
+      "name": "4 - Tenter de reprendre le même créneau",
+      "description": "Envoyer après la requête 3, sans changer slotId. Attendu : HTTP 409 Conflict car le créneau vient d'être réservé.",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{patientToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patientId\": \"{{patientId}}\",\n  \"creneauId\": \"{{slotId}}\",\n  \"motif\": \"Deuxième réservation\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/rest/rendez-vous"
+      }
+    },
+    {
+      "name": "5 - Connexion médecin",
+      "description": "Envoyer avec Send. Attendu : HTTP 200. Copier la valeur token de la réponse, puis ouvrir Edit > Variables sur la collection et la coller dans doctorToken.",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"medecin\",\n  \"password\": \"medecin\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/auth/login"
+      }
+    },
+    {
+      "name": "6 - Créer une urgence critique",
+      "description": "Nécessite doctorToken renseigné. Attendu : HTTP 201. Dans le JSON vérifier type = URGENCE, statut = AMBULANCE_EN_ROUTE et ambulanceDispatchee = true.",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{doctorToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patientId\": \"{{patientId}}\",\n  \"motif\": \"Alerte CARDIAQUE\",\n  \"severite\": \"CRITICAL\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/rest/rendez-vous/urgence"
+      }
+    },
+    {
+      "name": "7 - Urgence pour un patient inconnu",
+      "description": "Nécessite doctorToken renseigné. Attendu : HTTP 404 Not Found car P999 n'existe pas dans les données de démonstration.",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{doctorToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patientId\": \"P999\",\n  \"motif\": \"Test patient inconnu\",\n  \"severite\": \"CRITICAL\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/rest/rendez-vous/urgence"
+      }
+    }
+  ]
+}

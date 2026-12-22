@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package medilink.telemetry;
+
+option java_multiple_files = true;
+option java_package = "tn.medilink.telemetry.grpc";
+
+// Mesure biométrique envoyée par un capteur IoT (simulé).
+message VitalSign {
+  string patient_id = 1;
+  int32 heart_rate = 2;     // bpm
+  int32 spo2 = 3;           // %
+  bool fall_detected = 4;
+  int64 timestamp = 5;      // epoch millis
+}
+
+message Ack {
+  int32 received = 1;
+  int32 alerts_raised = 2;
+}
+
+message Alert {
+  string alert_id = 1;
+  string patient_id = 2;
+  string type = 3;          // CARDIAQUE | RESPIRATOIRE | CHUTE
+  string severity = 4;      // HIGH | CRITICAL
+  string value = 5;
+  int64 timestamp = 6;
+}
+
+message Filter {
+  string min_severity = 1;  // optionnel
+}
+
+service TelemetryService {
+  // Client streaming : capteur -> centrale de surveillance
+  rpc StreamVitals (stream VitalSign) returns (Ack);
+  // Server streaming : centrale -> abonnés (orchestrateur) pour les alertes prioritaires
+  rpc SubscribeAlerts (Filter) returns (stream Alert);
+}

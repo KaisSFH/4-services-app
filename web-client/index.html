@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediLink – Hôpital connecté</title>
+<style>
+  :root { --bg:#f4f6fa; --card:#fff; --ink:#1b2430; --muted:#6b7686; --pri:#0b6bcb; --ok:#188a42; --warn:#c77700; --bad:#c62828; --line:#e1e6ee; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--pri); color:#fff; padding:12px 20px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  nav button { background:transparent; border:1px solid rgba(255,255,255,.5); color:#fff; padding:6px 12px; border-radius:6px; cursor:pointer; margin-right:6px; }
+  nav button.active { background:#fff; color:var(--pri); }
+  main { max-width:1100px; margin:20px auto; padding:0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .card h2 { margin:0 0 10px; font-size:16px; }
+  .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; }
+  button.b, input, select { font:inherit; padding:6px 10px; border-radius:6px; border:1px solid var(--line); }
+  button.b { background:var(--pri); color:#fff; border-color:var(--pri); cursor:pointer; }
+  button.b.red { background:var(--bad); border-color:var(--bad); }
+  button.b.gray { background:#fff; color:var(--ink); border-color:var(--line); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; color:#fff; background:var(--muted); }
+  .tag.CRITICAL,.tag.ELEVE,.tag.ERREUR,.tag.MANUEL,.tag.REFUSE { background:var(--bad); }
+  .tag.HIGH,.tag.MOYEN,.tag.DEGRADE,.tag.EN_COURS,.tag.IGNORE { background:var(--warn); }
+  .tag.OK,.tag.PRISE_EN_CHARGE { background:var(--ok); }
+  .muted { color:var(--muted); font-size:13px; }
+  .alert { border-left:4px solid var(--bad); padding:8px 12px; margin-bottom:10px; background:#fff7f7; border-radius:4px; }
+  .alert.done { border-color:var(--ok); background:#f6fcf8; }
+  .steps { margin:6px 0 0; padding-left:18px; font-size:13px; }
+  #login { max-width:380px; margin:80px auto; text-align:center; }
+  #login button { display:block; width:100%; margin-bottom:10px; padding:12px; }
+  pre { background:#0f1720; color:#cfe3ff; padding:10px; border-radius:6px; overflow:auto; font-size:12px; }
+  .hidden { display:none; }
+  #toast { position:fixed; bottom:16px; right:16px; background:#1b2430; color:#fff; padding:10px 14px; border-radius:8px; display:none; }
+</style>
+</head>
+<body>
+
+<div id="login" class="card">
+  <h2>MediLink – Connexion</h2>
+  <p class="muted">Comptes de démo (mot de passe = identifiant)</p>
+  <button class="b" onclick="login('patient')">Patient (P001 – Ahmed Ben Ali)</button>
+  <button class="b" onclick="login('medecin')">Médecin</button>
+  <button class="b" onclick="login('admin')">Administrateur</button>
+  <p class="muted" id="loginErr"></p>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>🏥 MediLink</h1>
+    <nav id="nav"></nav>
+    <span id="who" class="muted" style="color:#dbe9ff"></span>
+    <button class="b gray" onclick="logout()">Déconnexion</button>
+  </header>
+  <main id="view"></main>
+</div>
+<div id="toast"></div>
+
+<script>
+const GW = window.GATEWAY_URL || `http://${location.hostname}:8088`;
+let session = null, es = null;
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const tag = v => `<span class="tag ${esc(v)}">${esc(v)}</span>`;
+function toast(m) { const t = document.getElementById('toast'); t.textContent = m; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 3500); }
+
+async function api(path, opts = {}) {
+  const r = await fetch(GW + path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.token, ...(opts.headers || {}) } });
+  if (!r.ok) { let m = r.status + ''; try { m += ' ' + (await r.json()).message; } catch (e) {} throw new Error(m); }
+  const ct = r.headers.get('content-type') || '';
+  return ct.includes('json') ? r.json() : r.text();
+}
+async function gql(query, variables) {
+  const r = await api('/graphql', { method: 'POST', body: JSON.stringify({ query, variables }) });
+  if (r.errors) throw new Error(r.errors[0].message);
+  return r.data;
+}
+
+// ---------- Auth ----------
+async function login(u) {
+  try {
+    const r = await fetch(GW + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: u }) });
+    if (!r.ok) throw new Error('Identifiants invalides');
+    session = await r.json();
+    document.getElementById('login').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+    document.getElementById('who').textContent = session.username + ' (' + session.role + ')';
+    buildNav();
+  } catch (e) { document.getElementById('loginErr').textContent = 'Erreur: ' + e.message + ' — la gateway est-elle démarrée ?'; }
+}
+function logout() { if (es) es.close(); session = null; location.reload(); }
+
+const PAGES = { PATIENT: [['Mon portail', pagePatient]], MEDECIN: [['Dashboard médecin', pageMedecin]], ADMIN: [['Dashboard médecin', pageMedecin], ['Dossiers & CNAM (SOAP)', pageAdmin], ['Portail patient', pagePatient]] };
+function buildNav() {
+  const nav = document.getElementById('nav'); nav.innerHTML = '';
+  PAGES[session.role].forEach(([label, fn], i) => {
+    const b = document.createElement('button'); b.textContent = label;
+    b.onclick = () => { [...nav.children].forEach(x => x.classList.remove('active')); b.classList.add('active'); if (es) { es.close(); es = null; } fn(); };
+    nav.appendChild(b); if (i === 0) b.click();
+  });
+}
+const view = html => document.getElementById('view').innerHTML = html;
+
+// ---------- PATIENT (REST) ----------
+async function pagePatient() {
+  const pid = session.patientId || 'P001';
+  view(`<div class="grid">
+    <div class="card"><h2>Créneaux disponibles</h2><div id="cren">…</div></div>
+    <div class="card"><h2>Mes rendez-vous</h2><div id="rdvs">…</div></div>
+    <div class="card"><h2>Mes ordonnances</h2><div id="ord">…</div></div>
+    <div class="card"><h2>Mon profil</h2><div id="prof">…</div></div></div>`);
+  refreshPatient(pid);
+}
+async function refreshPatient(pid) {
+  try {
+    const [cren, rdvs, ord, p] = await Promise.all([api('/rest/creneaux?disponible=true'), api('/rest/rendez-vous?patientId=' + pid), api(`/rest/patients/${pid}/ordonnances`), api('/rest/patients/' + pid)]);
+    document.getElementById('cren').innerHTML = `<table><tr><th>Date</th><th>Médecin</th><th></th></tr>${cren.slice(0, 12).map(c => `<tr><td>${esc(c.debut.replace('T', ' '))}</td><td>${esc(c.medecin)}<br><span class="muted">${esc(c.specialite)}</span></td><td><button class="b" onclick="book('${pid}','${c.id}')">Réserver</button></td></tr>`).join('')}</table>`;
+    document.getElementById('rdvs').innerHTML = rdvs.length ? `<table><tr><th>Date</th><th>Médecin</th><th>Statut</th><th></th></tr>${rdvs.map(r => `<tr><td>${esc(r.date.replace('T', ' ').slice(0, 16))}</td><td>${esc(r.medecin)}</td><td>${tag(r.type === 'URGENCE' ? 'CRITICAL' : 'OK')} ${esc(r.statut)}</td><td><button class="b red" onclick="cancel('${r.id}','${pid}')">Annuler</button></td></tr>`).join('')}</table>` : '<span class="muted">Aucun rendez-vous</span>';
+    document.getElementById('ord').innerHTML = `<table><tr><th>Date</th><th>Médicament</th><th>Posologie</th></tr>${ord.map(o => `<tr><td>${esc(o.date)}</td><td>${esc(o.medicament)}</td><td>${esc(o.posologie)}</td></tr>`).join('')}</table>`;
+    document.getElementById('prof').innerHTML = `<p><b>${esc(p.prenom)} ${esc(p.nom)}</b></p>
+      <div class="row"><input id="pe" value="${esc(p.email)}" placeholder="email"><input id="pt" value="${esc(p.telephone)}" placeholder="téléphone"></div>
+      <div class="row"><input id="pa" style="flex:1" value="${esc(p.adresse)}" placeholder="adresse"></div>
+      <button class="b" onclick="saveProfile('${pid}')">Mettre à jour</button>`;
+  } catch (e) { toast('Erreur: ' + e.message); }
+}
+async function book(pid, cid) { try { await api('/rest/rendez-vous', { method: 'POST', body: JSON.stringify({ patientId: pid, creneauId: cid, motif: 'Consultation' }) }); toast('Rendez-vous confirmé'); refreshPatient(pid); } catch (e) { toast(e.message); } }
+async function cancel(id, pid) { try { await api('/rest/rendez-vous/' + id, { method: 'DELETE' }); toast('Rendez-vous annulé'); refreshPatient(pid); } catch (e) { toast(e.message); } }
+async function saveProfile(pid) { try { await api('/rest/patients/' + pid, { method: 'PATCH', body: JSON.stringify({ email: pe.value, telephone: pt.value, adresse: pa.value }) }); toast('Profil mis à jour'); } catch (e) { toast(e.message); } }
+
+// ---------- MEDECIN (GraphQL + SSE) ----------
+function pageMedecin() {
+  view(`<div class="grid">
+    <div class="card"><h2>🚨 Alertes & interventions (temps réel)</h2>
+      <div class="row"><select id="simP"><option>P001</option><option>P002</option><option>P003</option></select>
+      <select id="simT"><option>CARDIAQUE</option><option>RESPIRATOIRE</option><option>CHUTE</option></select>
+      <button class="b red" onclick="crise()">Simuler une crise</button></div>
+      <p class="muted">Le capteur virtuel (gRPC) envoie la mesure critique → orchestrateur → SOAP → REST → GraphQL → ici (SSE).</p>
+      <div id="live"></div></div>
+    <div class="card"><h2>Patients (GraphQL – filtres dynamiques)</h2>
+      <div class="row"><select id="fs"><option value="">Service: tous</option><option>Cardiologie</option><option>Médecine générale</option><option>Pneumologie</option></select>
+      <select id="fr"><option value="">Risque: tous</option><option>ELEVE</option><option>MOYEN</option><option>FAIBLE</option></select>
+      <input id="fp" placeholder="pathologie"><button class="b" onclick="loadPatients()">Filtrer</button></div>
+      <div id="plist"></div><div id="pdetail"></div></div></div>`);
+  loadPatients(); loadInterventions(); openStream();
+}
+async function loadPatients() {
+  try {
+    const d = await gql(`query($s:String,$r:String,$p:String){ patients(service:$s,risque:$r,pathologie:$p){ id nom prenom age service pathologie risque } }`, { s: fs.value || null, r: fr.value || null, p: fp.value || null });
+    plist.innerHTML = `<table><tr><th>ID</th><th>Patient</th><th>Service</th><th>Risque</th></tr>${d.patients.map(p => `<tr style="cursor:pointer" onclick="detail('${p.id}')"><td>${p.id}</td><td>${esc(p.prenom)} ${esc(p.nom)} (${p.age})<br><span class="muted">${esc(p.pathologie)}</span></td><td>${esc(p.service)}</td><td>${tag(p.risque)}</td></tr>`).join('')}</table>`;
+  } catch (e) { toast(e.message); }
+}
+async function detail(id) {
+  try {
+    const d = await gql(`query($id:ID!){ patient(id:$id){ id nom prenom telephone traitement constantes(last:5){ horodatage frequenceCardiaque spo2 } alertes{ id type severite valeur horodatage } } }`, { id });
+    const p = d.patient;
+    pdetail.innerHTML = `<hr><b>${esc(p.prenom)} ${esc(p.nom)}</b> <span class="muted">${esc(p.telephone)}</span>
+      <p>Traitement : ${p.traitement.map(esc).join(', ')}</p>
+      <table><tr><th>Heure</th><th>FC</th><th>SpO₂</th></tr>${p.constantes.map(c => `<tr><td>${esc(c.horodatage.slice(11, 19))}</td><td>${c.frequenceCardiaque}</td><td>${c.spo2}%</td></tr>`).join('')}</table>
+      <p>Alertes : ${p.alertes.length ? p.alertes.map(a => `${tag(a.severite)} ${esc(a.type)} ${esc(a.valeur)}`).join('<br>') : '<span class="muted">aucune</span>'}</p>`;
+  } catch (e) { toast(e.message); }
+}
+async function crise() { try { await api('/simulator/simulate/crise?patientId=' + simP.value + '&type=' + simT.value, { method: 'POST' }); toast('Crise simulée pour ' + simP.value); } catch (e) { toast(e.message); } }
+
+const cards = {};
+function renderIntervention(i) {
+  let el = cards[i.alerteId];
+  if (!el) { el = document.createElement('div'); cards[i.alerteId] = el; const live = document.getElementById('live'); if (live) live.prepend(el); }
+  el.className = 'alert' + (i.statut !== 'EN_COURS' ? ' done' : '');
+  el.innerHTML = `<b>${tag(i.severite)} ${esc(i.type)}</b> – patient ${esc(i.patientId)} – ${esc(i.valeur)} ${tag(i.statut)}
+    ${i.ambulance ? ' 🚑' : ''}<div class="muted">${esc(i.horodatage)}${i.rdvId ? ' • RDV ' + esc(i.rdvId) : ''}</div>
+    <ul class="steps">${i.steps.map(s => `<li>${tag(s.status)} ${esc(s.name)} <span class="muted">${esc(s.detail)}</span></li>`).join('')}</ul>`;
+}
+async function loadInterventions() { try { (await api('/api/interventions')).reverse().forEach(renderIntervention); } catch (e) { toast(e.message); } }
+function openStream() {
+  es = new EventSource(GW + '/api/alerts/stream?token=' + encodeURIComponent(session.token));
+  es.addEventListener('alert', e => { const i = JSON.parse(e.data); renderIntervention(i); toast('🚨 Alerte ' + i.type + ' – ' + i.patientId); });
+  es.addEventListener('intervention', e => { renderIntervention(JSON.parse(e.data)); loadPatients(); });
+}
+
+// ---------- ADMIN (SOAP via gateway) ----------
+function pageAdmin() {
+  view(`<div class="grid">
+    <div class="card"><h2>verifierDroitsCNAM</h2><div class="row"><select id="vp"><option>P001</option><option>P002</option><option>P003</option></select>
+      <select id="vc"><option>C</option><option>CS</option><option>URG</option><option>K</option><option>B</option><option>Z</option></select>
+      <button class="b" onclick="soap('VerifierDroitsCNAM', '<d:idPatient>'+vp.value+'</d:idPatient><d:codeActe>'+vc.value+'</d:codeActe>')">Vérifier</button></div></div>
+    <div class="card"><h2>emettreFeuilleDeSoins</h2><div class="row"><select id="ep"><option>P001</option><option>P002</option><option>P003</option></select>
+      <select id="ec"><option>C</option><option>CS</option><option>URG</option><option>K</option><option>B</option><option>Z</option></select>
+      <button class="b" onclick="soap('EmettreFeuilleDeSoins', '<d:idPatient>'+ep.value+'</d:idPatient><d:codeActe>'+ec.value+'</d:codeActe><d:idMedecin>M01</d:idMedecin>')">Émettre</button></div></div>
+    <div class="card"><h2>consulterHistorique</h2><div class="row"><select id="hp"><option>P001</option><option>P002</option><option>P003</option></select>
+      <button class="b" onclick="soap('ConsulterHistorique', '<d:idPatient>'+hp.value+'</d:idPatient>')">Consulter</button></div></div>
+    <div class="card"><h2>comparerGaranties</h2><div class="row"><select id="gc1"><option>C</option><option>CS</option><option>B</option><option>Z</option></select>
+      <select id="gc2"><option>B</option><option>CS</option><option>C</option><option>Z</option></select>
+      <button class="b" onclick="soap('ComparerGaranties', '<d:idPatient>P001</d:idPatient><d:codeActe1>'+gc1.value+'</d:codeActe1><d:codeActe2>'+gc2.value+'</d:codeActe2>')">Comparer</button></div></div>
+  </div>
+  <div class="card"><h2>Réponse SOAP</h2><pre id="soapOut">—</pre>
+  <p class="muted">WSDL : <a href="${GW}/soap/dossier.wsdl" target="_blank">${GW}/soap/dossier.wsdl</a></p></div>`);
+}
+async function soap(op, body) {
+  const env = `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:d="http://medilink.tn/dossier"><soapenv:Body><d:${op}Request>${body}</d:${op}Request></soapenv:Body></soapenv:Envelope>`;
+  try {
+    const r = await fetch(GW + '/soap', { method: 'POST', headers: { 'Content-Type': 'text/xml', Authorization: 'Bearer ' + session.token }, body: env });
+    const txt = await r.text();
+    const doc = new DOMParser().parseFromString(txt, 'text/xml');
+    soapOut.textContent = r.ok ? new XMLSerializer().serializeToString(doc.getElementsByTagNameNS('http://schemas.xmlsoap.org/soap/envelope/', 'Body')[0] || doc.documentElement).replace(/></g, '>\n<') : r.status + '\n' + txt;
+  } catch (e) { soapOut.textContent = 'Erreur: ' + e.message; }
+}
+</script>
+</body>
+</html>
